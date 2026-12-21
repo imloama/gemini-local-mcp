@@ -455,22 +455,17 @@ func (l *limitedBuffer) String() string {
 
 func parseFrontmatter(content string) map[string]string {
 	out := make(map[string]string)
-	normalized := strings.ReplaceAll(content, "
-", "
-")
-	if !strings.HasPrefix(normalized, "---
-") {
+	normalized := strings.ReplaceAll(content, "\r\n", "\n")
+	if !strings.HasPrefix(normalized, "---\n") {
 		return out
 	}
 	rest := normalized[4:]
-	endIdx := strings.Index(rest, "
----")
+	endIdx := strings.Index(rest, "\n---")
 	if endIdx < 0 {
 		return out
 	}
 	block := rest[:endIdx]
-	for _, line := range strings.Split(block, "
-") {
+	for _, line := range strings.Split(block, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue

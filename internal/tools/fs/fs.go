@@ -230,22 +230,18 @@ func (s *Sandbox) handleReadFile(_ context.Context, raw json.RawMessage) (string
 
 	text := string(data)
 	if args.Head > 0 {
-		lines := strings.Split(text, "
-")
+		lines := strings.Split(text, "\n")
 		if args.Head < len(lines) {
 			lines = lines[:args.Head]
 		}
-		return strings.Join(lines, "
-"), nil
+		return strings.Join(lines, "\n"), nil
 	}
 	if args.Tail > 0 {
-		lines := strings.Split(text, "
-")
+		lines := strings.Split(text, "\n")
 		if args.Tail < len(lines) {
 			lines = lines[len(lines)-args.Tail:]
 		}
-		return strings.Join(lines, "
-"), nil
+		return strings.Join(lines, "\n"), nil
 	}
 	return text, nil
 }
@@ -373,27 +369,16 @@ func (s *Sandbox) handleEditFile(_ context.Context, raw json.RawMessage) (string
 			return "", fmt.Errorf("第 %d 条编辑在文件中匹配到 %d 处，请提供更长上下文以保证唯一替换", i+1, count)
 		}
 		updated = strings.Replace(updated, e.OldText, e.NewText, 1)
-		changes = append(changes, fmt.Sprintf("Edit #%d:
---- old
-%s
-+++ new
-%s", i+1, e.OldText, e.NewText))
+		changes = append(changes, fmt.Sprintf("Edit #%d:\n--- old\n%s\n+++ new\n%s", i+1, e.OldText, e.NewText))
 	}
 
 	if args.DryRun {
-		return "[DRY RUN 预览，未修改磁盘]
-" + strings.Join(changes, "
-
-"), nil
+		return "[DRY RUN 预览，未修改磁盘]\n" + strings.Join(changes, "\n\n"), nil
 	}
 	if err := os.WriteFile(target, []byte(updated), 0644); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("成功应用 %d 处编辑到 %s
-
-%s", len(args.Edits), target, strings.Join(changes, "
-
-")), nil
+	return fmt.Sprintf("成功应用 %d 处编辑到 %s\n\n%s", len(args.Edits), target, strings.Join(changes, "\n\n")), nil
 }
 
 func (s *Sandbox) handleCreateDirectory(_ context.Context, raw json.RawMessage) (string, error) {
@@ -642,8 +627,7 @@ func (s *Sandbox) handleSearchFiles(_ context.Context, raw json.RawMessage) (str
 		if err != nil {
 			return nil
 		}
-		lines := strings.Split(string(data), "
-")
+		lines := strings.Split(string(data), "\n")
 		for idx, line := range lines {
 			if re.MatchString(line) {
 				snippet := strings.TrimSpace(line)

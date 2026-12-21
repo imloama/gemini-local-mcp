@@ -30,9 +30,7 @@ Hello from demo skill.
 	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte(skillMD), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(scriptsDir, "run.sh"), []byte("#!/bin/sh
-echo hi
-"), 0755); err != nil {
+	if err := os.WriteFile(filepath.Join(scriptsDir, "run.sh"), []byte("#!/bin/sh\necho hi\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
 

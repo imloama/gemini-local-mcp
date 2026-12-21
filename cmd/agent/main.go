@@ -141,15 +141,13 @@ func main() {
 
 	cfg, err := config.LoadAgentConfig(*cfgPath)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "配置初始化失败: %v
-", err)
+		fmt.Fprintf(os.Stderr, "配置初始化失败: %v\n", err)
 		os.Exit(1)
 	}
 
 	log, logCloser, err := logger.Init(cfg.Log)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "日志初始化失败: %v
-", err)
+		fmt.Fprintf(os.Stderr, "日志初始化失败: %v\n", err)
 		os.Exit(1)
 	}
 	defer logCloser.Close()
