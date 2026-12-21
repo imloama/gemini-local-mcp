@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gemini Local MCP · 监控与统计面板</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- Auth Overlay -->
+  <div id="auth-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-badge">🔒 安全认证</div>
+      <h2>访问监控面板</h2>
+      <p>请输入 <code>server.yaml</code> 中配置的 <strong>Admin API Key</strong>。密钥仅保存在当前浏览器会话（sessionStorage）中，关闭标签页即清除。</p>
+      <form id="auth-form">
+        <label for="api-key-input">Admin API Key</label>
+        <input id="api-key-input" type="password" autocomplete="off" placeholder="输入 auth.admin_api_key..." required />
+        <div id="auth-error" class="error-text hidden"></div>
+        <button type="submit" class="btn btn-primary btn-full">验证并进入面板</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Header -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo">⚡</div>
+      <div>
+        <h1>Gemini Local MCP</h1>
+        <span class="subtitle">远程中继网关 · 实时连接与调用监控</span>
+      </div>
+    </div>
+
+    <div class="toolbar">
+      <div class="segmented" id="range-selector">
+        <button data-range="1h">1小时</button>
+        <button data-range="24h" class="active">24小时</button>
+        <button data-range="7d">7天</button>
+        <button data-range="30d">30天</button>
+      </div>
+
+      <select id="refresh-select" class="select-input" title="自动刷新间隔">
+        <option value="10000" selected>自动刷新: 10s</option>
+        <option value="30000">自动刷新: 30s</option>
+        <option value="0">自动刷新: 关闭</option>
+      </select>
+
+      <button id="refresh-btn" class="btn btn-secondary">刷新</button>
+      <button id="logout-btn" class="btn btn-ghost" title="清除本地会话密钥">退出认证</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- KPI Cards -->
+    <section class="kpi-grid">
+      <div class="card kpi-card">
+        <div class="kpi-header">
+          <span class="kpi-label">本地 Agent 状态</span>
+          <span id="kpi-status-pill" class="pill pill-muted">检测中</span>
+        </div>
+        <div id="kpi-agent-id" class="kpi-value">--</div>
+        <div id="kpi-agent-sub" class="kpi-sub">等待连接数据...</div>
+      </div>
+
+      <div class="card kpi-card">
+        <div class="kpi-header">
+          <span class="kpi-label">时段总调用次数</span>
+          <span id="kpi-inflight" class="pill pill-info">并发: 0</span>
+        </div>
+        <div id="kpi-total-calls" class="kpi-value">0</div>
+        <div id="kpi-calls-sub" class="kpi-sub">成功 0 · 失败 0 · 超时 0</div>
+      </div>
+
+      <div class="card kpi-card">
+        <div class="kpi-header">
+          <span class="kpi-label">调用成功率 / 平均耗时</span>
+          <span class="pill pill-muted">SQLite</span>
+        </div>
+        <div id="kpi-success-rate" class="kpi-value">--%</div>
+        <div id="kpi-latency-sub" class="kpi-sub">平均耗时 0 ms</div>
+      </div>
+
+      <div class="card kpi-card">
+        <div class="kpi-header">
+          <span class="kpi-label">累计中继流量</span>
+          <span id="kpi-rtt-pill" class="pill pill-muted">RTT -- ms</span>
+        </div>
+        <div id="kpi-traffic" class="kpi-value">0 B</div>
+        <div id="kpi-traffic-sub" class="kpi-sub">上行(请求) 0 B · 下行(响应) 0 B</div>
+      </div>
+    </section>
+
+    <!-- Primary Charts -->
+    <section class="charts-grid">
+      <div class="card chart-card">
+        <div class="card-header">
+          <h3>调用次数与异常趋势</h3>
+          <div class="legend">
+            <span class="legend-item"><i class="dot dot-blue"></i>总调用</span>
+            <span class="legend-item"><i class="dot dot-red"></i>异常/超时</span>
+          </div>
+        </div>
+        <div class="canvas-wrap">
+          <canvas id="chart-calls"></canvas>
+        </div>
+      </div>
+
+      <div class="card chart-card">
+        <div class="card-header">
+          <h3>上下行流量趋势</h3>
+          <div class="legend">
+            <span class="legend-item"><i class="dot dot-cyan"></i>下行响应</span>
+            <span class="legend-item"><i class="dot dot-purple"></i>上行请求</span>
+          </div>
+        </div>
+        <div class="canvas-wrap">
+          <canvas id="chart-traffic"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- Secondary Charts -->
+    <section class="charts-grid">
+      <div class="card chart-card">
+        <div class="card-header">
+          <h3>MCP 工具调用排行 Top 10</h3>
+          <span class="muted-text">柱长=次数 · 右侧标注平均耗时</span>
+        </div>
+        <div class="canvas-wrap">
+          <canvas id="chart-tools"></canvas>
+        </div>
+      </div>
+
+      <div class="card chart-card">
+        <div class="card-header">
+          <h3>本地 Agent 心跳延迟 (RTT)</h3>
+          <span id="rtt-summary" class="muted-text">最近心跳记录</span>
+        </div>
+        <div class="canvas-wrap">
+          <canvas id="chart-rtt"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- Registered Tools -->
+    <section class="card panel-card">
+      <div class="card-header">
+        <div>
+          <h3>已动态注册的本地 MCP 工具</h3>
+          <span class="muted-text">由在线 Agent 建连后自动上报并挂载至云端 <code>/mcp</code></span>
+        </div>
+        <span id="registered-count" class="pill pill-info">0 个工具</span>
+      </div>
+      <div id="tools-grid" class="tools-grid">
+        <div class="empty-state">暂无在线 Agent 注册的工具</div>
+      </div>
+    </section>
+
+    <!-- Recent Invocations Audit Table -->
+    <section class="card panel-card">
+      <div class="card-header">
+        <div>
+          <h3>最近调用审计记录</h3>
+          <span class="muted-text">实时记录每次 MCP 工具调用的耗时、数据量与状态</span>
+        </div>
+        <div class="table-filters">
+          <input id="filter-tool" type="text" class="text-input" placeholder="按工具名精确筛选 (如 fs_read_file)" />
+          <select id="filter-status" class="select-input">
+            <option value="">全部状态</option>
+            <option value="ok">成功 (ok)</option>
+            <option value="error">错误 (error)</option>
+            <option value="timeout">超时 (timeout)</option>
+          </select>
+          <button id="apply-filter-btn" class="btn btn-secondary">筛选</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>时间</th>
+              <th>工具名称</th>
+              <th>分类</th>
+              <th>Agent</th>
+              <th>状态</th>
+              <th>耗时</th>
+              <th>请求 / 响应流量</th>
+              <th>错误信息</th>
+            </tr>
+          </thead>
+          <tbody id="invocations-tbody">
+            <tr><td colspan="8" class="empty-cell">暂无调用记录</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>gemini-local-mcp · Pure Go Single-Binary Relay</span>
+    <span id="last-updated">上次同步: --</span>
+  </footer>
+
+  <div id="chart-tooltip" class="chart-tooltip hidden"></div>
+  <script src="./app.js"></script>
+</body>
+</html>

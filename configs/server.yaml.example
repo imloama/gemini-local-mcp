@@ -1,0 +1,29 @@
+server:
+  addr: "127.0.0.1:8080"
+  max_message_bytes: 16777216 # 16MB (coder/websocket 默认仅 32KB，文件传输需调大)
+  request_timeout: 30s        # 等待本地电脑执行的最大超时
+
+websocket:
+  ping_interval: 20s          # 服务端发心跳间隔
+  ping_timeout: 10s           # 单次心跳等待 Pong 超时
+
+auth:
+  # 建议使用 `openssl rand -hex 32` 生成，强制要求长度 >= 16 且不能以 CHANGE_ME 开头
+  mcp_api_key: "CHANGE_ME_MCP_KEY_AT_LEAST_16_CHARS"
+  agent_api_key: "CHANGE_ME_AGENT_KEY_AT_LEAST_16_CHARS"
+  admin_api_key: "CHANGE_ME_ADMIN_KEY_AT_LEAST_16_CHARS"
+
+log:
+  level: "info"                # debug | info | warn | error
+  format: "json"               # json | text
+  filename: "./logs/server.log"
+  max_size_mb: 50              # 单文件超过 50MB 自动切割
+  max_backups: 10              # 最多保留 10 个归档文件
+  max_age_days: 30             # 最多保留 30 天
+  compress: true               # 旧日志自动 gzip 压缩
+  also_stdout: true            # 同时输出到控制台（便于宝塔日志面板查看）
+
+storage:
+  db_path: "./data/stats.db"
+  retention_days: 90           # SQLite 统计数据保留天数
+  flush_interval: 2s           # 异步批量落盘间隔

@@ -1,0 +1,50 @@
+server:
+  ws_url: "wss://mcp.yourdomain.com/ws"
+  api_key: "CHANGE_ME_AGENT_KEY_AT_LEAST_16_CHARS" # 需与服务端 auth.agent_api_key 一致
+
+agent:
+  id: "my-local-pc"           # 用于在云端监控面板中标识当前本地节点
+  max_message_bytes: 16777216 # 16MB
+  ping_interval: 25s
+  ping_timeout: 10s
+  reconnect_min: 2s
+  reconnect_max: 30s
+
+fs:
+  # 允许 AI 访问的本地目录白名单（首个目录作为相对路径的默认根目录）
+  allowed_dirs:
+    - "./workspace"
+  allow_delete: false          # 安全默认关闭删除操作，按需显式开启
+  max_file_bytes: 5242880      # 单次文件读取上限 5MB
+  excluded_dirs:
+    - ".git"
+    - "node_modules"
+    - "vendor"
+    - ".idea"
+    - ".vscode"
+
+skills:
+  enabled: true
+  dir: "./skills"              # 本地 Skill 存放根目录
+  allow_exec: false            # 安全默认关闭脚本执行；开启后仍需 SKILL.md 显式声明 allow_exec: true
+  exec_timeout: 30s            # 单次脚本执行超时
+  max_output_bytes: 1048576    # 1MB 输出熔断
+  allowed_interpreters:
+    - "bash"
+    - "sh"
+    - "python3"
+    - "python"
+    - "node"
+    - "go"
+    - "pwsh"
+    - "powershell"
+
+log:
+  level: "info"
+  format: "text"
+  filename: "./logs/agent.log"
+  max_size_mb: 20
+  max_backups: 5
+  max_age_days: 14
+  compress: true
+  also_stdout: true
