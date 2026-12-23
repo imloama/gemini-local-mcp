@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/imloama/gemini-local-mcp/internal/oauth"
 	"github.com/imloama/gemini-local-mcp/internal/protocol"
 	"github.com/imloama/gemini-local-mcp/internal/store"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -368,6 +369,15 @@ func (h *Hub) CallTool(ctx context.Context, toolName string, rawArgs json.RawMes
 			})
 		}
 	}()
+
+	// 细粒度 Scope 校验（当请求携带 OAuth / SecretURL 上下文时生效）
+	if authInfo, ok := oauth.AuthFromContext(ctx); ok {
+		if reqScope := oauth.RequiredScopeForTool(toolName); reqScope != "" && !oauth.HasScope(authInfo.Scopes, reqScope) {
+			status = "error"
+			errMsg = fmt.Sprintf("权限不足：当前授权 (%s) 缺少调用 %s 所需的 Scope (%s)", authInfo.ClientID, toolName, reqScope)
+			return "", true, errors.New(errMsg)
+		}
+	}
 
 	if sess == nil {
 		status = "error"

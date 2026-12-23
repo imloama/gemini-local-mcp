@@ -1,5 +1,7 @@
 server:
   addr: "127.0.0.1:8080"
+  # 必填：对外访问的 HTTPS 根地址（不要带末尾斜杠），用于生成 OAuth 2.1 RFC 9728/8414 元数据
+  public_url: "https://mcp.yourdomain.com"
   max_message_bytes: 16777216 # 16MB (coder/websocket 默认仅 32KB，文件传输需调大)
   request_timeout: 30s        # 等待本地电脑执行的最大超时
 
@@ -8,22 +10,69 @@ websocket:
   ping_timeout: 10s           # 单次心跳等待 Pong 超时
 
 auth:
+  # mcp_mode 可选值:
+  #   - "hybrid"     : 推荐！同时支持 OAuth 2.1（Gemini/Claude/Cursor）与静态 mcp_api_key
+  #   - "oauth"      : 仅允许标准 OAuth 2.1 Bearer Token 访问 /mcp
+  #   - "api_key"    : 仅允许静态 mcp_api_key 访问 /mcp
+  #   - "secret_url" : 关闭 /mcp，改为通过随机高熵 URL (/mcp/<path>) 免 Header 鉴权访问（仅适用于支持无鉴权的客户端）
+  mcp_mode: "hybrid"
+
   # 建议使用 `openssl rand -hex 32` 生成，强制要求长度 >= 16 且不能以 CHANGE_ME 开头
   mcp_api_key: "CHANGE_ME_MCP_KEY_AT_LEAST_16_CHARS"
   agent_api_key: "CHANGE_ME_AGENT_KEY_AT_LEAST_16_CHARS"
   admin_api_key: "CHANGE_ME_ADMIN_KEY_AT_LEAST_16_CHARS"
 
+  # 可选：随机连接 URL 免鉴权模式（独立于 /mcp 挂载在 /mcp/<path>）
+  # 注意：个人版 Gemini 网页端 Custom Apps (answer/17209137) 强制要求 OAuth，不支持免鉴权 URL；
+  # 该模式适用于 Gemini Enterprise (No authentication) 或其他支持 URL-only 的客户端，请妥善保管 URL。
+  secret_url:
+    enabled: false
+    # 留空则在每次启动时自动生成 32 字节随机路径并打印到日志；如需固定 URL 可手动填入 32 位以上随机串
+    path: ""
+    # 随机 URL 默认仅放行文件读写与只读 Skill，按需决定是否加入 "mcp:skill:exec"
+    scopes:
+      - "mcp:fs:read"
+      - "mcp:fs:write"
+      - "mcp:skill:read"
+
+  # 内置轻量 OAuth 2.1 授权服务（方案 A：支持预置 Client ID/Secret + RFC 7591 动态注册 DCR）
+  oauth:
+    enabled: true
+    # 浏览器弹出授权确认页时的登录账号与密码（密码支持明文或 sha256:<64位十六进制>）
+    login_username: "admin"
+    login_password: "CHANGE_ME_OAUTH_LOGIN_PASSWORD"
+    access_token_ttl: 1h
+    refresh_token_ttl: 720h      # 30 天
+    # Google Connected Apps 建议设为 false，避免并发刷新导致 Refresh Token 失效掉线
+    rotate_refresh_token: false
+    # 开启 RFC 7591 动态客户端注册（Gemini / Claude / Cursor 自动注册用，内置按 IP 限流）
+    allow_dynamic_registration: true
+    # 若为 true，所有客户端均强制 PKCE S256；为 false 时，公共客户端仍强制 PKCE，带 client_secret 的机密客户端按需校验
+    require_pkce: false
+    # 预置 OAuth 客户端（用于 Gemini「Advanced features -> Show more」手动填写 Client ID 与 Client Secret）
+    clients:
+      - client_id: "gemini-custom-app"
+        client_secret: "CHANGE_ME_GEMINI_CLIENT_SECRET_16"
+        name: "Gemini Custom Connected App"
+        redirect_uris:
+          - "https://oauth-redirect.googleusercontent.com/*"
+          - "https://oauth-redirect-test.googleusercontent.com/*"
+          - "https://oauth-redirect-sandbox.googleusercontent.com/*"
+          - "https://vertexaisearch.cloud.google.com/oauth-redirect"
+          - "http://127.0.0.1:*"
+          - "http://localhost:*"
+
 log:
   level: "info"                # debug | info | warn | error
   format: "json"               # json | text
   filename: "./logs/server.log"
-  max_size_mb: 50              # 单文件超过 50MB 自动切割
-  max_backups: 10              # 最多保留 10 个归档文件
-  max_age_days: 30             # 最多保留 30 天
-  compress: true               # 旧日志自动 gzip 压缩
-  also_stdout: true            # 同时输出到控制台（便于宝塔日志面板查看）
+  max_size_mb: 50
+  max_backups: 10
+  max_age_days: 30
+  compress: true
+  also_stdout: true
 
 storage:
   db_path: "./data/stats.db"
-  retention_days: 90           # SQLite 统计数据保留天数
-  flush_interval: 2s           # 异步批量落盘间隔
+  retention_days: 90
+  flush_interval: 2s

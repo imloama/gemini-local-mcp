@@ -169,7 +169,7 @@ CREATE INDEX IF NOT EXISTS idx_agent_metrics_time ON agent_metrics(created_at);
 	if _, err := db.Exec(ddl); err != nil {
 		return fmt.Errorf("初始化 SQLite 表结构失败: %w", err)
 	}
-	return nil
+	return initOAuthSchema(db)
 }
 
 func (s *Store) RecordInvocation(rec InvocationRecord) {
@@ -314,6 +314,7 @@ func (s *Store) pruneOldData() {
 	if _, err := s.db.Exec(`DELETE FROM agent_metrics WHERE created_at < ?`, cutoff); err != nil {
 		s.logger.Warn("清理过期指标记录失败", "err", err)
 	}
+	s.pruneExpiredOAuth()
 }
 
 func (s *Store) Close() error {

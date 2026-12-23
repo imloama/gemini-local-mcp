@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"flag"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -18,6 +20,7 @@ import (
 	"github.com/imloama/gemini-local-mcp/internal/config"
 	"github.com/imloama/gemini-local-mcp/internal/logger"
 	"github.com/imloama/gemini-local-mcp/internal/middleware"
+	"github.com/imloama/gemini-local-mcp/internal/oauth"
 	"github.com/imloama/gemini-local-mcp/internal/relay"
 	"github.com/imloama/gemini-local-mcp/internal/store"
 	"github.com/imloama/gemini-local-mcp/web"
@@ -84,20 +87,34 @@ func main() {
 	// 云端作为纯动态协议网关，本地 Agent 接入后自动注册全部工具
 	mcpServer := mcp.NewServer(&mcp.Implementation{
 		Name:    "gemini-local-mcp",
-		Version: "1.0.0",
-	}, nil)
+		Version: "1.1.0",
+	}, &mcp.ServerOptions{
+		HasTools: true,
+	})
 	hub.BindMCPServer(mcpServer)
 
 	mcpHandler := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 		return mcpServer
-	}, nil)
+	}, &mcp.StreamableHTTPOptions{
+		Stateless:                  true,
+		JSONResponse:               true,
+		DisableLocalhostProtection: true,
+	})
+	oauthSrv := oauth.NewServer(
+		cfg.Server.PublicURL,
+		cfg.Auth.MCPMode,
+		cfg.Auth.MCPAPIKey,
+		cfg.Auth.OAuth,
+		st,
+		log,
+	)
 
 	r := chi.NewRouter()
 	r.Use(chimw.RequestID)
 	r.Use(chimw.RealIP)
 	r.Use(chimw.Recoverer)
 
-	// 1. 内嵌 Web 监控页（纯静态壳，数据接口全部受 AdminAPIKey 保护）
+	// 1. 内嵌 Web 监控页（纯静态壳，数据接口受 AdminAPIKey 保护）
 	r.Get("/", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/dashboard/", http.StatusFound)
 	})
@@ -109,19 +126,56 @@ func main() {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 
-	// 3. 本地 Agent WebSocket 接入端点（受 AgentAPIKey 保护）
+	// 3. OAuth 2.1 发现与授权端点（RFC 9728 / RFC 8414 / RFC 7591 / RFC 7009）
+	if cfg.Auth.OAuth.Enabled && (cfg.Auth.MCPMode == "oauth" || cfg.Auth.MCPMode == "hybrid") {
+		r.MethodFunc(http.MethodGet, "/.well-known/oauth-protected-resource", oauthSrv.HandleProtectedResourceMetadata)
+		r.MethodFunc(http.MethodOptions, "/.well-known/oauth-protected-resource", oauthSrv.HandleProtectedResourceMetadata)
+		r.MethodFunc(http.MethodGet, "/.well-known/oauth-protected-resource/mcp", oauthSrv.HandleProtectedResourceMetadata)
+		r.MethodFunc(http.MethodOptions, "/.well-known/oauth-protected-resource/mcp", oauthSrv.HandleProtectedResourceMetadata)
+
+		r.MethodFunc(http.MethodGet, "/.well-known/oauth-authorization-server", oauthSrv.HandleAuthorizationServerMetadata)
+		r.MethodFunc(http.MethodOptions, "/.well-known/oauth-authorization-server", oauthSrv.HandleAuthorizationServerMetadata)
+		r.MethodFunc(http.MethodGet, "/.well-known/openid-configuration", oauthSrv.HandleAuthorizationServerMetadata)
+
+		r.MethodFunc(http.MethodPost, "/oauth/register", oauthSrv.HandleRegister)
+		r.MethodFunc(http.MethodOptions, "/oauth/register", oauthSrv.HandleRegister)
+		r.MethodFunc(http.MethodGet, "/oauth/authorize", oauthSrv.HandleAuthorize)
+		r.MethodFunc(http.MethodPost, "/oauth/authorize", oauthSrv.HandleAuthorize)
+		r.MethodFunc(http.MethodPost, "/oauth/token", oauthSrv.HandleToken)
+		r.MethodFunc(http.MethodOptions, "/oauth/token", oauthSrv.HandleToken)
+		r.MethodFunc(http.MethodPost, "/oauth/revoke", oauthSrv.HandleRevoke)
+		r.MethodFunc(http.MethodOptions, "/oauth/revoke", oauthSrv.HandleRevoke)
+	}
+
+	// 4. 本地 Agent WebSocket 接入端点（受 AgentAPIKey 保护）
 	r.Group(func(r chi.Router) {
 		r.Use(middleware.APIKeyAuth(cfg.Auth.AgentAPIKey))
 		r.Get("/ws", hub.HandleWS)
 	})
 
-	// 4. 远程 MCP Streamable HTTP 端点（受 MCPAPIKey 保护）
-	r.Group(func(r chi.Router) {
-		r.Use(middleware.APIKeyAuth(cfg.Auth.MCPAPIKey))
-		r.Handle("/mcp", mcpHandler)
-	})
+	// 5. 远程 MCP Streamable HTTP 端点（支持 OAuth 2.1 / 静态 API Key / Hybrid）
+	if cfg.Auth.MCPMode != "secret_url" {
+		r.Group(func(r chi.Router) {
+			r.Use(oauthSrv.RequireMCPAuth)
+			r.Use(mcpCompatAndLogMiddleware(log))
+			r.Handle("/mcp", mcpHandler)
+		})
+	}
 
-	// 5. 监控与统计查询接口（受 AdminAPIKey 保护）
+	// 6. 可选：随机高熵路径免 Header 鉴权端点 (/mcp/{secret})
+	var secretPath string
+	if cfg.Auth.SecretURL.Enabled {
+		secretPath = strings.TrimSpace(cfg.Auth.SecretURL.Path)
+		if secretPath == "" {
+			secretPath = oauth.RandomHex(24) // 48 位随机十六进制串
+		}
+		r.Group(func(r chi.Router) {
+			r.Use(oauth.SecretURLMiddleware(secretPath, cfg.Auth.SecretURL.Scopes))
+			r.Handle("/mcp/{secret}", mcpHandler)
+		})
+	}
+
+	// 7. 监控与 OAuth 管理接口（受 AdminAPIKey 保护）
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Use(chimw.Timeout(10 * time.Second))
 		r.Use(middleware.APIKeyAuth(cfg.Auth.AdminAPIKey))
@@ -186,6 +240,12 @@ func main() {
 				"metrics": metrics,
 			})
 		})
+
+		// OAuth 客户端与令牌管理接口
+		r.Get("/oauth/clients", oauthSrv.HandleAdminListClients)
+		r.Delete("/oauth/clients/{id}", oauthSrv.HandleAdminDeleteClient)
+		r.Get("/oauth/tokens", oauthSrv.HandleAdminListTokens)
+		r.Delete("/oauth/tokens/{id}", oauthSrv.HandleAdminRevokeToken)
 	})
 
 	srv := &http.Server{
@@ -200,9 +260,22 @@ func main() {
 	go func() {
 		log.Info("gemini-local-mcp 服务端已启动",
 			slog.String("addr", cfg.Server.Addr),
+			slog.String("public_url", cfg.Server.PublicURL),
+			slog.String("mcp_mode", cfg.Auth.MCPMode),
+			slog.Bool("oauth_enabled", cfg.Auth.OAuth.Enabled),
 			slog.String("dashboard", "/dashboard/"),
 			slog.String("db", cfg.Storage.DBPath),
 		)
+		if secretPath != "" {
+			prefix := cfg.Server.PublicURL
+			if prefix == "" {
+				prefix = "http://" + cfg.Server.Addr
+			}
+			log.Warn("已启用随机 URL 免鉴权 MCP 端点（请妥善保管，泄露等同于开放本地权限）",
+				slog.String("secret_mcp_url", prefix+"/mcp/"+secretPath),
+				slog.Any("scopes", cfg.Auth.SecretURL.Scopes),
+			)
+		}
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Error("服务启动失败", "err", err)
 			os.Exit(1)
@@ -214,4 +287,62 @@ func main() {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(shutdownCtx)
+}
+
+type statusBodyRecorder struct {
+	http.ResponseWriter
+	status int
+	body   bytes.Buffer
+}
+
+func (r *statusBodyRecorder) WriteHeader(code int) {
+	r.status = code
+	r.ResponseWriter.WriteHeader(code)
+}
+
+func (r *statusBodyRecorder) Write(p []byte) (int, error) {
+	if r.status == 0 {
+		r.status = http.StatusOK
+	}
+	if r.status >= 400 && r.body.Len() < 2048 {
+		r.body.Write(p)
+	}
+	return r.ResponseWriter.Write(p)
+}
+
+func (r *statusBodyRecorder) Flush() {
+	if f, ok := r.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func mcpCompatAndLogMiddleware(log *slog.Logger) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			origAccept := r.Header.Get("Accept")
+			// 兼容仅发送 Accept: application/json 或省略 Accept 的客户端，避免 go-sdk 误报 400
+			if r.Method == http.MethodPost {
+				lower := strings.ToLower(strings.Join(r.Header.Values("Accept"), ","))
+				if !strings.Contains(lower, "application/json") || !strings.Contains(lower, "text/event-stream") {
+					r.Header.Set("Accept", "application/json, text/event-stream")
+				}
+			}
+
+			rec := &statusBodyRecorder{ResponseWriter: w, status: http.StatusOK}
+			next.ServeHTTP(rec, r)
+
+			if rec.status >= 400 {
+				log.Warn("MCP 请求返回错误",
+					"method", r.Method,
+					"status", rec.status,
+					"orig_accept", origAccept,
+					"content_type", r.Header.Get("Content-Type"),
+					"mcp_protocol_version", r.Header.Get("MCP-Protocol-Version"),
+					"mcp_method", r.Header.Get("Mcp-Method"),
+					"mcp_session_id", r.Header.Get("Mcp-Session-Id"),
+					"response_body", strings.TrimSpace(rec.body.String()),
+				)
+			}
+		})
+	}
 }

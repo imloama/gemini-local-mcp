@@ -157,6 +157,52 @@
       </div>
     </section>
 
+        <!-- OAuth Clients & Tokens Management -->
+    <section class="card panel-card">
+      <div class="card-header">
+        <div>
+          <h3>OAuth 2.1 客户端与活跃令牌管理</h3>
+          <span class="muted-text">查看预置及动态注册（DCR）的 MCP 客户端与令牌，支持一键吊销下线</span>
+        </div>
+        <span id="oauth-token-count" class="pill pill-info">0 个有效令牌</span>
+      </div>
+      <div class="table-wrap" style="margin-bottom:16px">
+        <table>
+          <thead>
+            <tr>
+              <th>客户端名称</th>
+              <th>Client ID</th>
+              <th>来源</th>
+              <th>认证方式</th>
+              <th>允许回调地址</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="oauth-clients-tbody">
+            <tr><td colspan="6" class="empty-cell">暂无已注册 OAuth 客户端</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>类型</th>
+              <th>Client ID</th>
+              <th>用户</th>
+              <th>已授权限 (Scope)</th>
+              <th>过期时间</th>
+              <th>状态</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="oauth-tokens-tbody">
+            <tr><td colspan="7" class="empty-cell">暂无 OAuth 令牌记录</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
     <!-- Recent Invocations Audit Table -->
     <section class="card panel-card">
       <div class="card-header">

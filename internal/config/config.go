@@ -35,9 +35,35 @@ type SkillConfig struct {
 	AllowedInterpreters []string      `mapstructure:"allowed_interpreters"`
 }
 
+type SecretURLConfig struct {
+	Enabled bool     `mapstructure:"enabled"`
+	Path    string   `mapstructure:"path"`
+	Scopes  []string `mapstructure:"scopes"`
+}
+
+type OAuthClientConfig struct {
+	ClientID     string   `mapstructure:"client_id"`
+	ClientSecret string   `mapstructure:"client_secret"`
+	Name         string   `mapstructure:"name"`
+	RedirectURIs []string `mapstructure:"redirect_uris"`
+}
+
+type OAuthConfig struct {
+	Enabled                  bool                `mapstructure:"enabled"`
+	LoginUsername            string              `mapstructure:"login_username"`
+	LoginPassword            string              `mapstructure:"login_password"`
+	AccessTokenTTL           time.Duration       `mapstructure:"access_token_ttl"`
+	RefreshTokenTTL          time.Duration       `mapstructure:"refresh_token_ttl"`
+	RotateRefreshToken       bool                `mapstructure:"rotate_refresh_token"`
+	AllowDynamicRegistration bool                `mapstructure:"allow_dynamic_registration"`
+	RequirePKCE              bool                `mapstructure:"require_pkce"`
+	Clients                  []OAuthClientConfig `mapstructure:"clients"`
+}
+
 type ServerConfig struct {
 	Server struct {
 		Addr            string        `mapstructure:"addr"`
+		PublicURL       string        `mapstructure:"public_url"`
 		MaxMessageBytes int64         `mapstructure:"max_message_bytes"`
 		RequestTimeout  time.Duration `mapstructure:"request_timeout"`
 	} `mapstructure:"server"`
@@ -48,9 +74,12 @@ type ServerConfig struct {
 	} `mapstructure:"websocket"`
 
 	Auth struct {
-		MCPAPIKey   string `mapstructure:"mcp_api_key"`
-		AgentAPIKey string `mapstructure:"agent_api_key"`
-		AdminAPIKey string `mapstructure:"admin_api_key"`
+		MCPMode     string          `mapstructure:"mcp_mode"` // hybrid | oauth | api_key | secret_url
+		MCPAPIKey   string          `mapstructure:"mcp_api_key"`
+		AgentAPIKey string          `mapstructure:"agent_api_key"`
+		AdminAPIKey string          `mapstructure:"admin_api_key"`
+		SecretURL   SecretURLConfig `mapstructure:"secret_url"`
+		OAuth       OAuthConfig     `mapstructure:"oauth"`
 	} `mapstructure:"auth"`
 
 	Log LogConfig `mapstructure:"log"`
@@ -93,6 +122,17 @@ func validateKey(name, val string) error {
 	return nil
 }
 
+func validatePassword(name, val string) error {
+	val = strings.TrimSpace(val)
+	if len(val) < 8 {
+		return fmt.Errorf("安全校验失败: %s 不能为空且长度至少为 8 位", name)
+	}
+	if strings.HasPrefix(strings.ToUpper(val), "CHANGE_ME") {
+		return fmt.Errorf("安全校验失败: 请修改默认占位密码 %s", name)
+	}
+	return nil
+}
+
 func setLogDefaults(v *viper.Viper, defaultFile, defaultFormat string) {
 	v.SetDefault("log.level", "info")
 	v.SetDefault("log.format", defaultFormat)
@@ -113,10 +153,23 @@ func LoadServerConfig(path string) (*ServerConfig, error) {
 	v.AutomaticEnv()
 
 	v.SetDefault("server.addr", "127.0.0.1:8080")
+	v.SetDefault("server.public_url", "")
 	v.SetDefault("server.max_message_bytes", int64(16*1024*1024))
 	v.SetDefault("server.request_timeout", 30*time.Second)
 	v.SetDefault("websocket.ping_interval", 20*time.Second)
 	v.SetDefault("websocket.ping_timeout", 10*time.Second)
+
+	v.SetDefault("auth.mcp_mode", "hybrid")
+	v.SetDefault("auth.secret_url.enabled", false)
+	v.SetDefault("auth.secret_url.scopes", []string{"mcp:fs:read", "mcp:fs:write", "mcp:skill:read"})
+	v.SetDefault("auth.oauth.enabled", true)
+	v.SetDefault("auth.oauth.login_username", "admin")
+	v.SetDefault("auth.oauth.access_token_ttl", time.Hour)
+	v.SetDefault("auth.oauth.refresh_token_ttl", 720*time.Hour)
+	v.SetDefault("auth.oauth.rotate_refresh_token", false)
+	v.SetDefault("auth.oauth.allow_dynamic_registration", true)
+	v.SetDefault("auth.oauth.require_pkce", false)
+
 	v.SetDefault("storage.db_path", "./data/stats.db")
 	v.SetDefault("storage.retention_days", 90)
 	v.SetDefault("storage.flush_interval", 2*time.Second)
@@ -131,15 +184,58 @@ func LoadServerConfig(path string) (*ServerConfig, error) {
 		return nil, fmt.Errorf("解析服务端配置失败: %w", err)
 	}
 
-	for name, key := range map[string]string{
-		"auth.mcp_api_key":   cfg.Auth.MCPAPIKey,
-		"auth.agent_api_key": cfg.Auth.AgentAPIKey,
-		"auth.admin_api_key": cfg.Auth.AdminAPIKey,
-	} {
-		if err := validateKey(name, key); err != nil {
+	cfg.Server.PublicURL = strings.TrimRight(strings.TrimSpace(cfg.Server.PublicURL), "/")
+	cfg.Auth.MCPMode = strings.ToLower(strings.TrimSpace(cfg.Auth.MCPMode))
+
+	switch cfg.Auth.MCPMode {
+	case "hybrid", "oauth", "api_key", "secret_url":
+	default:
+		return nil, fmt.Errorf("无效的 auth.mcp_mode: %q（仅支持 hybrid | oauth | api_key | secret_url）", cfg.Auth.MCPMode)
+	}
+
+	// Agent 与 Admin 密钥始终强校验
+	if err := validateKey("auth.agent_api_key", cfg.Auth.AgentAPIKey); err != nil {
+		return nil, err
+	}
+	if err := validateKey("auth.admin_api_key", cfg.Auth.AdminAPIKey); err != nil {
+		return nil, err
+	}
+
+	if cfg.Auth.MCPMode == "api_key" || cfg.Auth.MCPMode == "hybrid" {
+		if err := validateKey("auth.mcp_api_key", cfg.Auth.MCPAPIKey); err != nil {
 			return nil, err
 		}
 	}
+
+	if cfg.Auth.MCPMode == "oauth" || (cfg.Auth.MCPMode == "hybrid" && cfg.Auth.OAuth.Enabled) {
+		cfg.Auth.OAuth.Enabled = true
+		if strings.TrimSpace(cfg.Auth.OAuth.LoginUsername) == "" {
+			return nil, fmt.Errorf("启用 OAuth 时 auth.oauth.login_username 不能为空")
+		}
+		if err := validatePassword("auth.oauth.login_password", cfg.Auth.OAuth.LoginPassword); err != nil {
+			return nil, err
+		}
+		for i, c := range cfg.Auth.OAuth.Clients {
+			if strings.TrimSpace(c.ClientID) == "" {
+				return nil, fmt.Errorf("auth.oauth.clients[%d].client_id 不能为空", i)
+			}
+			if strings.TrimSpace(c.ClientSecret) != "" {
+				if err := validateKey(fmt.Sprintf("auth.oauth.clients[%d].client_secret", i), c.ClientSecret); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+
+	if cfg.Auth.MCPMode == "secret_url" {
+		cfg.Auth.SecretURL.Enabled = true
+	}
+	if cfg.Auth.SecretURL.Enabled && strings.TrimSpace(cfg.Auth.SecretURL.Path) != "" {
+		if err := validateKey("auth.secret_url.path", cfg.Auth.SecretURL.Path); err != nil {
+			return nil, err
+		}
+	}
+
 	return &cfg, nil
 }
 

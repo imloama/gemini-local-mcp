@@ -44,13 +44,14 @@
     $("api-key-input").value = "";
   }
 
-  async function apiFetch(url) {
+  async function apiFetch(url, method = "GET") {
     const key = getKey();
     if (!key) {
       showAuthModal();
       throw new Error("missing_key");
     }
     const res = await fetch(url, {
+      method,
       headers: { "X-API-Key": key }
     });
     if (res.status === 401) {
@@ -167,6 +168,63 @@
         </div>
       `;
     }).join("");
+  }
+
+  function renderOAuth(clients, tokens) {
+    const cBody = $("oauth-clients-tbody");
+    if (!clients || !clients.length) {
+      cBody.innerHTML = `<tr><td colspan="6" class="empty-cell">暂无已注册 OAuth 客户端</td></tr>`;
+    } else {
+      cBody.innerHTML = clients.map((c) => {
+        const srcPill = c.source === "static" ? "pill-purple" : "pill-info";
+        const uris = (c.redirect_uris || []).join(", ");
+        const actionBtn = c.source === "dcr"
+          ? `<button class="btn btn-ghost" style="padding:3px 9px;font-size:12px" data-del-client="${escapeHTML(c.client_id)}">删除并吊销</button>`
+          : `<span class="muted-text">YAML 配置</span>`;
+        return `
+          <tr>
+            <td>${escapeHTML(c.client_name || "-")}</td>
+            <td class="mono">${escapeHTML(c.client_id)}</td>
+            <td><span class="pill ${srcPill}">${escapeHTML(c.source || "dcr")}</span></td>
+            <td class="mono">${escapeHTML(c.token_endpoint_auth_method || "-")}</td>
+            <td class="mono" style="max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHTML(uris)}">${escapeHTML(uris)}</td>
+            <td>${actionBtn}</td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    const tBody = $("oauth-tokens-tbody");
+    const nowSec = Math.floor(Date.now() / 1000);
+    const activeCount = (tokens || []).filter((t) => !t.revoked && t.expires_at > nowSec).length;
+    $("oauth-token-count").textContent = `${activeCount} 个有效令牌`;
+
+    if (!tokens || !tokens.length) {
+      tBody.innerHTML = `<tr><td colspan="7" class="empty-cell">暂无 OAuth 令牌记录</td></tr>`;
+    } else {
+      tBody.innerHTML = tokens.map((t) => {
+        const expired = t.expires_at <= nowSec;
+        const stPill = t.revoked
+          ? `<span class="pill pill-error">已吊销</span>`
+          : expired
+            ? `<span class="pill pill-muted">已过期</span>`
+            : `<span class="pill pill-ok">有效</span>`;
+        const revokeBtn = (!t.revoked && !expired)
+          ? `<button class="btn btn-ghost" style="padding:3px 9px;font-size:12px" data-revoke-token="${escapeHTML(t.token_id)}">吊销</button>`
+          : `<span class="muted-text">-</span>`;
+        return `
+          <tr>
+            <td><span class="pill ${t.token_type === "refresh" ? "pill-purple" : "pill-info"}">${escapeHTML(t.token_type)}</span></td>
+            <td class="mono">${escapeHTML(t.client_id)}</td>
+            <td class="mono">${escapeHTML(t.user_id)}</td>
+            <td class="mono">${escapeHTML(t.scope || "-")}</td>
+            <td class="mono">${formatTs(t.expires_at)}</td>
+            <td>${stPill}</td>
+            <td>${revokeBtn}</td>
+          </tr>
+        `;
+      }).join("");
+    }
   }
 
   function renderInvocations(rows) {
@@ -449,15 +507,18 @@
     const statusFilter = encodeURIComponent($("filter-status").value);
 
     try {
-      const [overview, timeseries, tools, agents, invocations] = await Promise.all([
+      const [overview, timeseries, tools, agents, invocations, oauthClients, oauthTokens] = await Promise.all([
         apiFetch(`/api/v1/stats/overview?range=${r}`),
         apiFetch(`/api/v1/stats/timeseries?range=${r}`),
         apiFetch(`/api/v1/stats/tools?range=${r}`),
         apiFetch(`/api/v1/stats/agents?range=${r}&limit=120`),
-        apiFetch(`/api/v1/stats/invocations?limit=50&tool=${toolFilter}&status=${statusFilter}`)
+        apiFetch(`/api/v1/stats/invocations?limit=50&tool=${toolFilter}&status=${statusFilter}`),
+        apiFetch(`/api/v1/oauth/clients`).catch(() => []),
+        apiFetch(`/api/v1/oauth/tokens`).catch(() => [])
       ]);
 
       renderOverview(overview);
+      renderOAuth(oauthClients, oauthTokens);
       renderInvocations(invocations);
 
       state.lastData = {
@@ -521,6 +582,26 @@
     clearKey();
     if (state.timer) clearInterval(state.timer);
     showAuthModal("已清除当前会话密钥。");
+  });
+
+  document.addEventListener("click", async (e) => {
+    const revBtn = e.target.closest("button[data-revoke-token]");
+    if (revBtn) {
+      const id = revBtn.dataset.revokeToken;
+      if (confirm("确认吊销该 OAuth 令牌？吊销后对应客户端需重新授权。")) {
+        await apiFetch(`/api/v1/oauth/tokens/${encodeURIComponent(id)}`, "DELETE");
+        refreshAll();
+      }
+      return;
+    }
+    const delBtn = e.target.closest("button[data-del-client]");
+    if (delBtn) {
+      const id = delBtn.dataset.delClient;
+      if (confirm(`确认删除动态客户端 ${id} 并吊销其全部令牌？`)) {
+        await apiFetch(`/api/v1/oauth/clients/${encodeURIComponent(id)}`, "DELETE");
+        refreshAll();
+      }
+    }
   });
 
   window.addEventListener("resize", () => redrawAllCharts());
